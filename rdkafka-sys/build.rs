@@ -40,13 +40,14 @@ where
 
 fn main() {
     let ssl_backend = SslBackend::selected();
-    if ssl_backend.is_some_and(SslBackend::is_aws_lc)
-        && env::var("CARGO_FEATURE_DYNAMIC_LINKING").is_ok()
-    {
-        panic!(
-            "the `aws-lc` feature only applies when building bundled \
-             librdkafka; it cannot be combined with `dynamic-linking`"
-        );
+    if let Some(aws_lc_crate) = ssl_backend.and_then(SslBackend::aws_lc) {
+        if env::var("CARGO_FEATURE_DYNAMIC_LINKING").is_ok() {
+            panic!(
+                "the `{}` feature only applies when building bundled \
+                 librdkafka; it cannot be combined with `dynamic-linking`",
+                aws_lc_crate.feature()
+            );
+        }
     }
 
     if env::var("CARGO_FEATURE_DYNAMIC_LINKING").is_ok() {
@@ -112,14 +113,14 @@ fn main() {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SslBackend {
     OpenSsl,
-    AwsLc,
+    AwsLc(AwsLcCrate),
 }
 
 impl SslBackend {
     fn selected() -> Option<Self> {
         let enabled = [
             ("CARGO_FEATURE_SSL", Self::OpenSsl),
-            ("CARGO_FEATURE_AWS_LC", Self::AwsLc),
+            ("CARGO_FEATURE_AWS_LC", Self::AwsLc(AwsLcCrate::AwsLcSys)),
         ]
         .into_iter()
         .filter_map(|(feature, backend)| env::var_os(feature).map(|_| backend))
@@ -133,9 +134,85 @@ impl SslBackend {
         enabled.into_iter().next()
     }
 
-    fn is_aws_lc(self) -> bool {
-        matches!(self, Self::AwsLc)
+    /// The AWS-LC sys crate this backend builds librdkafka against, if any.
+    fn aws_lc(self) -> Option<AwsLcCrate> {
+        match self {
+            Self::OpenSsl => None,
+            Self::AwsLc(aws_lc_crate) => Some(aws_lc_crate),
+        }
     }
+}
+
+/// An AWS-LC sys crate that builds libcrypto and libssl for librdkafka and passes their
+/// locations to this build script as `links` metadata.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AwsLcCrate {
+    /// `aws-lc-sys`, selected by the `aws-lc` feature.
+    AwsLcSys,
+}
+
+impl AwsLcCrate {
+    /// The feature that selects this crate.
+    fn feature(self) -> &'static str {
+        match self {
+            Self::AwsLcSys => "aws-lc",
+        }
+    }
+
+    /// The crate's `links` key without its version. A sys crate declares
+    /// `links = "<prefix><version>"`, `aws_lc_0_46_0` for `aws-lc-sys` 0.46.0, so Cargo passes
+    /// its metadata to this build script as `DEP_<PREFIX><VERSION>_<KEY>`, and every release
+    /// of the crate renames the variables.
+    fn links_prefix(self) -> &'static str {
+        match self {
+            Self::AwsLcSys => "aws_lc_",
+        }
+    }
+
+    /// The `DEP_<PREFIX><VERSION>_` prefix of the metadata this crate passed to the build.
+    ///
+    /// The crate is a direct dependency in exactly one version, so exactly one include
+    /// directory carries its `links` key. A variable of another crate whose key happens to
+    /// begin with the same text, such as `aws_lc_fips_<version>`, has no version after the
+    /// prefix and is not read.
+    fn metadata_prefix(self) -> String {
+        let crate_prefix = format!("DEP_{}", self.links_prefix().to_ascii_uppercase());
+        let mut prefixes = Vec::new();
+        for (name, _) in env::vars_os() {
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(version) = name
+                .strip_prefix(crate_prefix.as_str())
+                .and_then(|rest| rest.strip_suffix("_INCLUDE"))
+            else {
+                continue;
+            };
+            if is_links_version(version) {
+                prefixes.push(format!("{crate_prefix}{version}_"));
+            }
+        }
+        prefixes.sort();
+        match prefixes.as_slice() {
+            [prefix] => prefix.clone(),
+            [] => panic!(
+                "the `{}` feature is enabled, but no {crate_prefix}<version>_INCLUDE \
+                 metadata was passed to this build",
+                self.feature()
+            ),
+            _ => panic!(
+                "the `{}` feature found metadata of more than one version: {prefixes:?}",
+                self.feature()
+            ),
+        }
+    }
+}
+
+/// Whether `text` is the version part of a `links` key, such as `0_46_0`: decimal numbers
+/// joined by single underscores.
+fn is_links_version(text: &str) -> bool {
+    text.split('_')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 struct AwsLc {
@@ -146,22 +223,11 @@ struct AwsLc {
 }
 
 impl AwsLc {
-    fn from_env(backend: SslBackend) -> Self {
-        assert!(backend.is_aws_lc());
-        let metadata_prefix = match backend {
-            SslBackend::AwsLc => "DEP_AWS_LC_",
-            SslBackend::OpenSsl => unreachable!(),
-        };
-        let include_var = env::vars_os()
-            .map(|(name, _)| name.to_string_lossy().into_owned())
-            .find(|name| name.starts_with(metadata_prefix) && name.ends_with("_INCLUDE"))
-            .unwrap_or_else(|| panic!("AWS-LC sys crate did not export its include directory"));
-        let prefix = include_var
-            .strip_suffix("INCLUDE")
-            .expect("AWS-LC include metadata has an invalid name");
+    fn from_env(aws_lc_crate: AwsLcCrate) -> Self {
+        let prefix = aws_lc_crate.metadata_prefix();
         let get = |suffix: &str| {
             env::var_os(format!("{prefix}{suffix}"))
-                .unwrap_or_else(|| panic!("AWS-LC sys crate did not export {suffix}"))
+                .unwrap_or_else(|| panic!("AWS-LC sys crate did not export {prefix}{suffix}"))
         };
 
         let result = Self {
@@ -255,8 +321,8 @@ fn build_librdkafka(ssl_backend: Option<SslBackend>) {
 
     if let Some(backend) = ssl_backend {
         configure_flags.push("--enable-ssl".into());
-        if backend.is_aws_lc() {
-            let aws_lc = AwsLc::from_env(backend);
+        if let Some(aws_lc_crate) = backend.aws_lc() {
+            let aws_lc = AwsLc::from_env(aws_lc_crate);
             let lib_dir = aws_lc.stage_openssl_library_names();
             cflags.push(format!("-I{}", aws_lc.include.display()));
             ldflags.push(format!("-L{}", lib_dir.display()));
@@ -412,8 +478,8 @@ fn build_librdkafka(ssl_backend: Option<SslBackend>) {
         config.define("WITH_SSL", "1");
         config.define("WITH_SASL_SCRAM", "1");
         config.define("WITH_SASL_OAUTHBEARER", "1");
-        if backend.is_aws_lc() {
-            let aws_lc = AwsLc::from_env(backend);
+        if let Some(aws_lc_crate) = backend.aws_lc() {
+            let aws_lc = AwsLc::from_env(aws_lc_crate);
             config.define(
                 "OPENSSL_USE_STATIC_LIBS",
                 if aws_lc.link_kind == "static" {
