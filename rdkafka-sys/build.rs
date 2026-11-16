@@ -160,7 +160,7 @@ impl AwsLcCrate {
     }
 
     /// The crate's `links` key without its version. A sys crate declares
-    /// `links = "<prefix><version>"`, `aws_lc_0_46_0` for `aws-lc-sys` 0.46.0, so Cargo passes
+    /// `links = "<prefix><version>"`, `aws_lc_0_47_0` for `aws-lc-sys` 0.47.0, so Cargo passes
     /// its metadata to this build script as `DEP_<PREFIX><VERSION>_<KEY>`, and every release
     /// of the crate renames the variables.
     fn links_prefix(self) -> &'static str {
