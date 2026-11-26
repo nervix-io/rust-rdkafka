@@ -507,6 +507,34 @@ impl fmt::Display for RDKafkaErrorCode {
 
 impl Error for RDKafkaErrorCode {}
 
+impl RDKafkaErrorCode {
+    /// The name librdkafka gives this code, as `rd_kafka_err2name` returns it: the
+    /// `RD_KAFKA_RESP_ERR_` constant without that prefix, such as `MSG_SIZE_TOO_LARGE` for a code
+    /// a broker answers with, or `_MSG_TIMED_OUT` for one librdkafka raises itself.
+    ///
+    /// `None` for the `Begin` and `EndAll` sentinels, which name no error.
+    pub fn name(&self) -> Option<String> {
+        let value = *self as i32;
+        let begin = RDKafkaRespErr::RD_KAFKA_RESP_ERR__BEGIN as i32;
+        let end = RDKafkaRespErr::RD_KAFKA_RESP_ERR_END_ALL as i32;
+        if value <= begin || value >= end {
+            return None;
+        }
+        let err = RDKafkaRespErr::try_from(value).ok()?;
+        // SAFETY: for every code between the sentinels, `rd_kafka_err2name` returns a pointer
+        // into librdkafka's static table of error descriptions, a NUL-terminated string that lives
+        // for the whole program.
+        let name = unsafe { CStr::from_ptr(bindings::rd_kafka_err2name(err)) };
+        Some(name.to_string_lossy().into_owned())
+    }
+
+    /// Whether a broker answers with this code. The Kafka protocol numbers its error codes from
+    /// one; librdkafka numbers the errors it raises itself below zero.
+    pub fn is_broker_error(&self) -> bool {
+        (*self as i32) > 0
+    }
+}
+
 /// Native rdkafka ApiKeys / protocol requests
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoPrimitive)]
 #[repr(i16)]
@@ -585,5 +613,26 @@ mod tests {
             format!("{}", error)
         );
         assert_eq!("PartitionEOF", format!("{:?}", error));
+    }
+
+    #[test]
+    fn test_error_name() {
+        assert_eq!(
+            RDKafkaErrorCode::MessageSizeTooLarge.name().as_deref(),
+            Some("MSG_SIZE_TOO_LARGE")
+        );
+        assert!(RDKafkaErrorCode::MessageSizeTooLarge.is_broker_error());
+        assert_eq!(
+            RDKafkaErrorCode::NotEnoughReplicas.name().as_deref(),
+            Some("NOT_ENOUGH_REPLICAS")
+        );
+        assert_eq!(
+            RDKafkaErrorCode::MessageTimedOut.name().as_deref(),
+            Some("_MSG_TIMED_OUT")
+        );
+        assert!(!RDKafkaErrorCode::MessageTimedOut.is_broker_error());
+        assert!(!RDKafkaErrorCode::NoError.is_broker_error());
+        assert_eq!(RDKafkaErrorCode::Begin.name(), None);
+        assert_eq!(RDKafkaErrorCode::EndAll.name(), None);
     }
 }
