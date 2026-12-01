@@ -56,7 +56,9 @@
 //! that might be waiting and to make sure the queue doesn't fill up.
 //!
 //! Another low lever producer is the [`ThreadedProducer`], which is a
-//! `BaseProducer` with a dedicated thread for polling.
+//! `BaseProducer` with a dedicated thread for polling. That thread can also
+//! flush the producer without blocking the caller, see
+//! [`ThreadedProducer::flush_in_background`].
 //!
 //! The delivery callback can be defined using a `ProducerContext`. See the
 //! [`base_producer`] module for more information.
@@ -171,7 +173,9 @@ pub mod base_producer;
 pub mod future_producer;
 
 #[doc(inline)]
-pub use self::base_producer::{BaseProducer, BaseRecord, DeliveryResult, ThreadedProducer};
+pub use self::base_producer::{
+    BackgroundFlush, BaseProducer, BaseRecord, DeliveryResult, ThreadedProducer,
+};
 #[doc(inline)]
 pub use self::future_producer::{DeliveryFuture, FutureProducer, FutureRecord};
 
