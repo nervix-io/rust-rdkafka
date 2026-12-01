@@ -49,7 +49,7 @@ use std::os::raw::c_void;
 use std::ptr;
 use std::slice;
 use std::str;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -374,10 +374,28 @@ where
     /// Regular calls to `poll` are required to process the events and execute
     /// the message delivery callbacks.
     pub fn poll<T: Into<Timeout>>(&self, timeout: T) {
+        self.poll_while(timeout, || true);
+    }
+
+    /// Polls the producer like [`BaseProducer::poll`], but only for as long as
+    /// `wanted` holds, which it reads whenever the queue's poll returned.
+    fn poll_while<T: Into<Timeout>>(&self, timeout: T, wanted: impl Fn() -> bool) {
         let deadline: Deadline = timeout.into().into();
         loop {
-            let event = self.client().poll_event(&self.queue, &deadline);
-            if let EventPollResult::Event(ev) = event {
+            self.serve_next_event(&deadline);
+            if deadline.elapsed() || !wanted() {
+                break;
+            }
+        }
+    }
+
+    /// Serves the next event that is ready before `timeout`, and returns
+    /// whether there was one.
+    fn serve_next_event<T: Into<Timeout>>(&self, timeout: T) -> bool {
+        match self.client().poll_event(&self.queue, timeout) {
+            EventPollResult::None => false,
+            EventPollResult::EventConsumed => true,
+            EventPollResult::Event(ev) => {
                 let evtype = unsafe { rdsys::rd_kafka_event_type(ev.ptr()) };
                 match evtype {
                     rdsys::RD_KAFKA_EVENT_DR => self.handle_delivery_report_event(ev),
@@ -390,7 +408,35 @@ where
                         warn!("Ignored event '{}' on base producer poll", evname);
                     }
                 }
+                true
             }
+        }
+    }
+
+    /// Runs one round of a [`BackgroundFlush`] on the polling thread: has
+    /// librdkafka flush, then serves the events that became ready meanwhile.
+    ///
+    /// librdkafka sends what lingers only while a call to its flush is in
+    /// progress: each broker thread reads that when it next serves its
+    /// partitions, so the call has to last long enough for a broker thread of a
+    /// busy machine to notice. Since rdkafka uses the event API, that call
+    /// serves no event and returns early only once the producer holds no
+    /// message. A round is therefore short, so the delivery callbacks of the
+    /// messages it sent follow at once.
+    fn flush_round(&self) {
+        let flushed = unsafe {
+            rdsys::rd_kafka_flush(self.native_ptr(), Timeout::After(FLUSH_ROUND).as_millis())
+        };
+        if flushed == rdsys::rd_kafka_resp_err_t::RD_KAFKA_RESP_ERR_NO_ERROR {
+            // The producer holds no message, so there is nothing to wait for
+            // but the next event or the next message.
+            self.poll(FLUSH_ROUND);
+            return;
+        }
+        // Serving is bounded as well: reports that keep arriving do not keep
+        // the remaining messages lingering.
+        let deadline = Deadline::new(Some(FLUSH_ROUND));
+        while self.serve_next_event(Timeout::After(Duration::ZERO)) {
             if deadline.elapsed() {
                 break;
             }
@@ -660,6 +706,14 @@ where
 // ********** THREADED PRODUCER **********
 //
 
+/// How long the polling thread waits for events before it checks whether it
+/// should stop.
+const POLL_ROUND: Duration = Duration::from_millis(100);
+
+/// How long one round of a [`BackgroundFlush`] keeps librdkafka flushing, and
+/// the longest it then serves events before it flushes again.
+const FLUSH_ROUND: Duration = Duration::from_millis(10);
+
 /// A low-level Kafka producer with a separate thread for event handling.
 ///
 /// The `ThreadedProducer` is a [`BaseProducer`] with a separate thread
@@ -673,7 +727,23 @@ where
 {
     producer: Arc<BaseProducer<C, Part>>,
     should_stop: Arc<AtomicBool>,
+    /// How many [`BackgroundFlush`]es of this producer are in progress.
+    flushes: Arc<AtomicUsize>,
     handle: Option<Arc<JoinHandle<()>>>,
+}
+
+/// A flush that the polling thread of a [`ThreadedProducer`] carries out until
+/// this is dropped. See [`ThreadedProducer::flush_in_background`].
+#[derive(Debug)]
+#[must_use = "dropping the flush ends it"]
+pub struct BackgroundFlush {
+    flushes: Arc<AtomicUsize>,
+}
+
+impl Drop for BackgroundFlush {
+    fn drop(&mut self) {
+        self.flushes.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl FromClientConfig for ThreadedProducer<DefaultProducerContext, NoCustomPartitioner> {
@@ -693,15 +763,22 @@ where
     ) -> KafkaResult<ThreadedProducer<C, Part>> {
         let producer = Arc::new(BaseProducer::from_config_and_context(config, context)?);
         let should_stop = Arc::new(AtomicBool::new(false));
+        let flushes = Arc::new(AtomicUsize::new(0));
         let thread = {
             let producer = Arc::clone(&producer);
             let should_stop = should_stop.clone();
+            let flushes = Arc::clone(&flushes);
             thread::Builder::new()
                 .name("producer polling thread".to_string())
                 .spawn(move || {
                     trace!("Polling thread loop started");
+                    let flushing = || flushes.load(Ordering::Relaxed) > 0;
                     loop {
-                        producer.poll(Duration::from_millis(100));
+                        if flushing() {
+                            producer.flush_round();
+                        } else {
+                            producer.poll_while(POLL_ROUND, || !flushing());
+                        }
                         if should_stop.load(Ordering::Relaxed) {
                             // We received nothing and the thread should
                             // stop, so break the loop.
@@ -715,6 +792,7 @@ where
         Ok(ThreadedProducer {
             producer,
             should_stop,
+            flushes,
             handle: Some(Arc::new(thread)),
         })
     }
@@ -748,6 +826,30 @@ where
     /// dedicated to calling `poll` regularly.
     pub fn poll<T: Into<Timeout>>(&self, timeout: T) {
         self.producer.poll(timeout);
+    }
+
+    /// Has the polling thread flush the producer until the returned guard is
+    /// dropped.
+    ///
+    /// Unlike [`Producer::flush`], which blocks the calling thread until no
+    /// message remains, this returns at once and blocks nothing. While the
+    /// guard lives, every message the producer holds or takes is sent at once,
+    /// whatever `linger.ms` says. The guard does not tell when they are
+    /// delivered: their delivery callbacks do, which the polling thread keeps
+    /// executing.
+    ///
+    /// Dropping the guard ends the flush, and the messages that remain, and any
+    /// later ones, linger again. Flushes may overlap: the producer flushes for
+    /// as long as one guard lives, on any clone of it.
+    pub fn flush_in_background(&self) -> BackgroundFlush {
+        self.flushes.fetch_add(1, Ordering::Relaxed);
+        let flush = BackgroundFlush {
+            flushes: Arc::clone(&self.flushes),
+        };
+        // The polling thread may be waiting for an event. The queue's lock
+        // orders the count before the poll that this ends.
+        self.producer.queue.yield_poll();
+        flush
     }
 }
 
@@ -804,6 +906,7 @@ impl<C: ProducerContext + 'static> Clone for ThreadedProducer<C> {
         Self {
             producer: Arc::clone(&self.producer),
             should_stop: Arc::clone(&self.should_stop),
+            flushes: Arc::clone(&self.flushes),
             handle: self.handle.clone(),
         }
     }
@@ -828,3 +931,7 @@ where
         trace!("ThreadedProducer destroyed");
     }
 }
+
+#[cfg(test)]
+#[path = "background_flush_tests.rs"]
+mod background_flush_tests;

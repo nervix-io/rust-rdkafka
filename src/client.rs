@@ -617,6 +617,11 @@ impl NativeQueue {
     pub fn poll<T: Into<Timeout>>(&self, t: T) -> *mut RDKafkaEvent {
         unsafe { rdsys::rd_kafka_queue_poll(self.ptr(), t.into().as_millis()) }
     }
+
+    /// Ends the queue's current poll without an event, or its next one if none is in progress.
+    pub(crate) fn yield_poll(&self) {
+        unsafe { rdsys::rd_kafka_queue_yield(self.ptr()) }
+    }
 }
 
 /// A generated OAuth token and its associated metadata.
