@@ -13,6 +13,9 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
   says so.
 * Add `Headers::try_get_raw`, `Headers::iter_raw` and `RawHeader`, which read
   every header with its name as bytes.
+* Read each header's whole name, zero bytes included, through librdkafka's
+  `rd_kafka_header_get_all_with_name_size`. The name `rd_kafka_header_get_all`
+  returns ends at its first zero byte, so `tenant\0id` read as `tenant`.
 
 ## 0.39.0 (2026-01-25)
 

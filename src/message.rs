@@ -345,19 +345,19 @@ impl Headers for BorrowedHeaders {
         })
     }
 
-    /// Gets the specified header with its name as bytes.
-    ///
-    /// librdkafka's `rd_kafka_header_get_all` returns a header's name as a
-    /// null-terminated string, so a name ends at its first zero byte.
+    /// Gets the specified header with its whole name as bytes, zero bytes
+    /// included.
     fn try_get_raw(&self, idx: usize) -> Option<RawHeader<'_>> {
         let mut value_ptr = ptr::null();
         let mut name_ptr = ptr::null();
+        let mut name_size = 0;
         let mut value_size = 0;
         let err = unsafe {
-            rdsys::rd_kafka_header_get_all(
+            rdsys::rd_kafka_header_get_all_with_name_size(
                 self.as_native_ptr(),
                 idx,
                 &mut name_ptr,
+                &mut name_size,
                 &mut value_ptr,
                 &mut value_size,
             )
@@ -367,7 +367,7 @@ impl Headers for BorrowedHeaders {
         } else {
             unsafe {
                 Some(RawHeader {
-                    key: CStr::from_ptr(name_ptr).to_bytes(),
+                    key: util::ptr_to_slice(name_ptr as *const c_void, name_size),
                     value: (!value_ptr.is_null())
                         .then(|| util::ptr_to_slice(value_ptr, value_size)),
                 })
@@ -1031,6 +1031,54 @@ mod test {
                     value: Some(b"3"),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn test_header_name_with_zero_byte() {
+        let headers = add_raw_header(OwnedHeaders::new(), b"tenant\0id", b"orders");
+        let headers = headers.insert(Header {
+            key: "tenant",
+            value: Some("acme"),
+        });
+        let headers = add_raw_header(headers, b"tenant\0id", b"invoices");
+        let headers = add_raw_header(headers, b"\0lead", b"zero");
+
+        let read: Vec<Header<'_, &str>> = headers
+            .iter()
+            .map(|header| Header {
+                key: header.key,
+                value: header.value.map(|value| str::from_utf8(value).unwrap()),
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                Header {
+                    key: "tenant\0id",
+                    value: Some("orders"),
+                },
+                Header {
+                    key: "tenant",
+                    value: Some("acme"),
+                },
+                Header {
+                    key: "tenant\0id",
+                    value: Some("invoices"),
+                },
+                Header {
+                    key: "\0lead",
+                    value: Some("zero"),
+                },
+            ]
+        );
+        let copied = headers.clone();
+        assert_eq!(
+            copied.try_get_raw(0),
+            Some(RawHeader {
+                key: b"tenant\0id",
+                value: Some(b"orders"),
+            })
         );
     }
 
