@@ -4,7 +4,14 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
 
 ## Unreleased
 
-None
+* Report a failed OAUTHBEARER OIDC token request and ask again even when the
+  request failed without a message. librdkafka records a failed token
+  request, reports it as an authentication failure and asks again ten seconds
+  later only when the failure has a message. libcurl leaves its message empty
+  for some failures, and a token endpoint's refusal whose body starts with a
+  NUL byte has no text, so such a client never asked for a token again and
+  reported nothing. librdkafka now names libcurl's result code, or the missing
+  reason, as the failure's message.
 
 ## 0.39.0 (2026-01-25)
 
