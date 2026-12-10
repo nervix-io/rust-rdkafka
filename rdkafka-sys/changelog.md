@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+* Add the `fips` feature: librdkafka builds and links against AWS-LC's FIPS
+  module from `aws-lc-fips-sys` 0.14.4, the module aws-lc-rs 1.19 selects with
+  its own `fips` feature. It takes precedence over `aws-lc`, and with
+  `curl-rustls` it enables `rustls-ffi`'s `fips` feature too.
+
 ## v4.10.0+2.12.1 (2026-01-25)
 * Bump librdkafka to v2.12.1.
 * Fix build script for musl builds that require SASL ([#818])

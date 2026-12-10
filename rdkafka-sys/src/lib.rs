@@ -57,6 +57,13 @@
 //!   * The **`aws-lc`** feature enables SSL support using the AWS-LC source
 //!     build provided by [aws-lc-sys]. The `ssl` and `aws-lc` TLS backend
 //!     features are mutually exclusive.
+//!   * The **`fips`** feature enables SSL support using AWS-LC's FIPS module,
+//!     the build provided by [aws-lc-fips-sys]. It takes precedence over
+//!     `aws-lc`, as the `fips` feature of aws-lc-rs takes precedence over its
+//!     `aws-lc-sys`: with both enabled, librdkafka is built and linked against
+//!     the FIPS module alone. With `curl-rustls` it also selects the FIPS
+//!     module beneath libcurl's Rustls backend. The `ssl` and `fips` features
+//!     are mutually exclusive.
 //!   * The **`gssapi`** feature enables SASL GSSAPI support with Cyrus
 //!     libsasl2. By default the system's libsasl2 is dynamically linked, but
 //!     static linking of the version bundled with the [sasl2-sys] crate can be
@@ -85,6 +92,7 @@
 //! [`build.rs`]: https://github.com/fede1024/rust-rdkafka/tree/master/rdkafka-sys/build.rs
 //! [Apache Kafka]: https://kafka.apache.org
 //! [aws-lc-sys]: https://crates.io/crates/aws-lc-sys
+//! [aws-lc-fips-sys]: https://crates.io/crates/aws-lc-fips-sys
 //! [CMake]: https://cmake.org
 //! [libz-sys]: https://crates.io/crates/libz-sys
 //! [curl-sys]: https://crates.io/crates/curl-sys
@@ -98,8 +106,14 @@
 #[cfg(feature = "openssl-sys")]
 extern crate openssl_sys;
 
-#[cfg(feature = "aws-lc")]
+// The AWS-LC module librdkafka was built against supplies its libcrypto and
+// libssl. `fips` takes precedence, so a build with both features never links
+// the ordinary module beside the FIPS one.
+#[cfg(all(feature = "aws-lc", not(feature = "fips")))]
 extern crate aws_lc_sys;
+
+#[cfg(feature = "fips")]
+extern crate aws_lc_fips_sys;
 
 #[cfg(feature = "sasl2-sys")]
 extern crate sasl2_sys;

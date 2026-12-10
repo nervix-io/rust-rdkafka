@@ -173,6 +173,14 @@ OpenSSL remains the backend selected by the existing `ssl` and
 against the AWS-LC build provided by `aws-lc-sys`. The `ssl` and `aws-lc` TLS
 backend choices are mutually exclusive.
 
+Enable `fips` to compile librdkafka against AWS-LC's FIPS module, the build
+provided by `aws-lc-fips-sys`, which aws-lc-rs selects with its own `fips`
+feature. `fips` takes precedence over `aws-lc`: with both enabled, librdkafka
+is built and linked against the FIPS module alone. With `curl-rustls` it also
+selects the FIPS module beneath libcurl's Rustls backend, which serves
+OAUTHBEARER OIDC token requests. The `ssl` and `fips` choices are mutually
+exclusive.
+
 By default a submodule with the librdkafka sources pinned to a specific
 commit will be used to compile and statically link the library. The
 `dynamic-linking` feature can be used to instead dynamically link rdkafka to

@@ -118,20 +118,16 @@ enum SslBackend {
 
 impl SslBackend {
     fn selected() -> Option<Self> {
-        let enabled = [
-            ("CARGO_FEATURE_SSL", Self::OpenSsl),
-            ("CARGO_FEATURE_AWS_LC", Self::AwsLc(AwsLcCrate::AwsLcSys)),
-        ]
-        .into_iter()
-        .filter_map(|(feature, backend)| env::var_os(feature).map(|_| backend))
-        .collect::<Vec<_>>();
-
-        assert!(
-            enabled.len() <= 1,
-            "the `ssl` and `aws-lc` features select different TLS backends \
-             and are mutually exclusive"
-        );
-        enabled.into_iter().next()
+        let openssl = env::var_os("CARGO_FEATURE_SSL").map(|_| Self::OpenSsl);
+        let aws_lc = AwsLcCrate::selected().map(Self::AwsLc);
+        match (openssl, aws_lc) {
+            (Some(_), Some(Self::AwsLc(aws_lc_crate))) => panic!(
+                "the `ssl` and `{}` features select different TLS backends \
+                 and are mutually exclusive",
+                aws_lc_crate.feature()
+            ),
+            (openssl, aws_lc) => openssl.or(aws_lc),
+        }
     }
 
     /// The AWS-LC sys crate this backend builds librdkafka against, if any.
@@ -149,23 +145,42 @@ impl SslBackend {
 enum AwsLcCrate {
     /// `aws-lc-sys`, selected by the `aws-lc` feature.
     AwsLcSys,
+    /// `aws-lc-fips-sys`, AWS-LC's FIPS module, selected by the `fips` feature.
+    AwsLcFipsSys,
 }
 
 impl AwsLcCrate {
+    /// The AWS-LC crate the enabled features select. `fips` takes precedence over `aws-lc`, as
+    /// aws-lc-rs's own `fips` feature does over its `aws-lc-sys`, so a build that enables both,
+    /// which feature unification produces when one dependent asks for the FIPS module, builds
+    /// librdkafka against the FIPS module and links that module alone.
+    fn selected() -> Option<Self> {
+        if env::var_os("CARGO_FEATURE_FIPS").is_some() {
+            Some(Self::AwsLcFipsSys)
+        } else if env::var_os("CARGO_FEATURE_AWS_LC").is_some() {
+            Some(Self::AwsLcSys)
+        } else {
+            None
+        }
+    }
+
     /// The feature that selects this crate.
     fn feature(self) -> &'static str {
         match self {
             Self::AwsLcSys => "aws-lc",
+            Self::AwsLcFipsSys => "fips",
         }
     }
 
     /// The crate's `links` key without its version. A sys crate declares
-    /// `links = "<prefix><version>"`, `aws_lc_0_47_0` for `aws-lc-sys` 0.47.0, so Cargo passes
-    /// its metadata to this build script as `DEP_<PREFIX><VERSION>_<KEY>`, and every release
-    /// of the crate renames the variables.
+    /// `links = "<prefix><version>"`, `aws_lc_0_47_0` for `aws-lc-sys` 0.47.0 and
+    /// `aws_lc_fips_0_14_4` for `aws-lc-fips-sys` 0.14.4, so Cargo passes its metadata to this
+    /// build script as `DEP_<PREFIX><VERSION>_<KEY>`, and every release of the crate renames
+    /// the variables.
     fn links_prefix(self) -> &'static str {
         match self {
             Self::AwsLcSys => "aws_lc_",
+            Self::AwsLcFipsSys => "aws_lc_fips_",
         }
     }
 
