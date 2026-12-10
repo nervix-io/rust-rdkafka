@@ -288,26 +288,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "aws-lc-rs"
-version = "1.17.1"
+name = "aws-lc-fips-sys"
+version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4342d8937fc7e5dd9b1c60292261c0670c882a2cd1719cfc11b1af41731e32ad"
+checksum = "b744eed18cd75d814effdf2aba2880f912abe0fe1c327b361341d31aba9a7005"
 dependencies = [
- "aws-lc-sys 0.42.0",
- "zeroize",
-]
-
-[[package]]
-name = "aws-lc-sys"
-version = "0.42.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d9ceb1da931507a12f4fccea479dccd00da1943e1b4ae72d8e502d707361444"
-dependencies = [
+ "bindgen 0.73.2",
  "cc",
  "cmake",
  "dunce",
  "fs_extra",
  "pkg-config",
+ "regex",
+]
+
+[[package]]
+name = "aws-lc-rs"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+dependencies = [
+ "aws-lc-fips-sys",
+ "aws-lc-sys",
+ "zeroize",
 ]
 
 [[package]]
@@ -1986,7 +1989,8 @@ dependencies = [
 name = "rdkafka-sys"
 version = "4.10.0+2.12.1"
 dependencies = [
- "aws-lc-sys 0.47.0",
+ "aws-lc-fips-sys",
+ "aws-lc-sys",
  "cmake",
  "curl-sys",
  "libc",
@@ -1995,6 +1999,7 @@ dependencies = [
  "num_enum",
  "openssl-sys",
  "pkg-config",
+ "rustls-ffi",
  "sasl2-sys",
  "zstd-sys",
 ]

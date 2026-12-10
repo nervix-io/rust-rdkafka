@@ -25,6 +25,14 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
   NUL byte has no text, so such a client never asked for a token again and
   reported nothing. librdkafka now names libcurl's result code, or the missing
   reason, as the failure's message.
+* Add the `fips` feature, which builds librdkafka's TLS on AWS-LC's FIPS
+  module, the build `aws-lc-fips-sys` provides and aws-lc-rs selects with its
+  own `fips` feature. It takes precedence over `aws-lc`, so a build that
+  enables both links the FIPS module alone, and with `curl-rustls` it also
+  puts libcurl's Rustls backend, which serves OAUTHBEARER OIDC token requests,
+  on that module. The lockfile moves aws-lc-rs to 1.19.0, the release that
+  links `aws-lc-sys` 0.47.0 and `aws-lc-fips-sys` 0.14.4, so a build of this
+  repository holds one version of each module.
 
 ## 0.39.0 (2026-01-25)
 

@@ -64,6 +64,13 @@ flags you would pass to `configure` if you were compiling manually).
   * The **`aws-lc`** feature enables SSL support using the AWS-LC source build
     provided by [aws-lc-sys]. The `ssl` and `aws-lc` TLS backend features are
     mutually exclusive.
+  * The **`fips`** feature enables SSL support using AWS-LC's FIPS module, the
+    build provided by [aws-lc-fips-sys]. It takes precedence over `aws-lc`, as
+    the `fips` feature of aws-lc-rs takes precedence over its `aws-lc-sys`:
+    with both enabled, librdkafka is built and linked against the FIPS module
+    alone. With `curl-rustls` it also selects the FIPS module beneath
+    libcurl's Rustls backend. The `ssl` and `fips` features are mutually
+    exclusive.
   * The **`gssapi`** feature enables SASL GSSAPI support with Cyrus
     libsasl2. By default the system's libsasl2 is dynamically linked, but
     static linking of the version bundled with the [sasl2-sys] crate can be
@@ -92,6 +99,7 @@ process is defined in [`build.rs`].
 [`build.rs`]: https://github.com/fede1024/rust-rdkafka/tree/master/rdkafka-sys/build.rs
 [Apache Kafka]: https://kafka.apache.org
 [aws-lc-sys]: https://crates.io/crates/aws-lc-sys
+[aws-lc-fips-sys]: https://crates.io/crates/aws-lc-fips-sys
 [CMake]: https://cmake.org
 [libz-sys]: https://crates.io/crates/libz-sys
 [curl-sys]: https://crates.io/crates/curl-sys

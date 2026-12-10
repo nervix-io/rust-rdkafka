@@ -1,4 +1,6 @@
-#[cfg(feature = "aws-lc")]
+// With `fips` too, librdkafka runs on the FIPS module, and naming aws-lc-sys here would link the
+// ordinary module beside it.
+#[cfg(all(feature = "aws-lc", not(feature = "fips")))]
 #[test]
 fn initializes_aws_lc_ssl() {
     unsafe {
