@@ -25,6 +25,16 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
   NUL byte has no text, so such a client never asked for a token again and
   reported nothing. librdkafka now names libcurl's result code, or the missing
   reason, as the failure's message.
+* Let an offset commit that was never sent wait for its group's coordinator. A
+  broker restart that caught a commit on its way could hold it back until the
+  group's session timed out, 45 seconds by default. librdkafka queued the commit
+  again and looked the coordinator up, and setting the address it found failed
+  the queued commit, which librdkafka took for a failure of that coordinator, so
+  it looked it up again, round after round. While the broker stayed away nothing
+  ended the commit: `Consumer::commit` with `CommitMode::Sync` never returned,
+  and neither did dropping a consumer whose last commit was the one on its way.
+  librdkafka now sends such a commit once it has a coordinator, and gives it up
+  after `session.timeout.ms` without one.
 * Add the `fips` feature, which builds librdkafka's TLS on AWS-LC's FIPS
   module, the build `aws-lc-fips-sys` provides and aws-lc-rs selects with its
   own `fips` feature. It takes precedence over `aws-lc`, so a build that
