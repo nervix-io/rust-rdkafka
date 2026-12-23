@@ -35,6 +35,14 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
   and neither did dropping a consumer whose last commit was the one on its way.
   librdkafka now sends such a commit once it has a coordinator, and gives it up
   after `session.timeout.ms` without one.
+* Keep the start of a partition that is paused or resumed meanwhile. librdkafka
+  numbers every command to a partition and drops one that arrives after a newer
+  number. It numbered a command and queued it in two steps, so a
+  `Consumer::pause` or `Consumer::resume` that ran while librdkafka started an
+  assigned partition could get that start dropped, and nothing reported it: the
+  partition stayed assigned and delivered no message until it was assigned anew.
+  The pause itself could be dropped as well, although `pause` had returned `Ok`.
+  librdkafka now numbers and queues a command in one step.
 * Add the `fips` feature, which builds librdkafka's TLS on AWS-LC's FIPS
   module, the build `aws-lc-fips-sys` provides and aws-lc-rs selects with its
   own `fips` feature. It takes precedence over `aws-lc`, so a build that
