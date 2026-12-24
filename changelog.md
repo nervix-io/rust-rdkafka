@@ -4,7 +4,14 @@ See also the [rdkafka-sys changelog](rdkafka-sys/changelog.md).
 
 ## Unreleased
 
-None
+* Keep the start of a partition that is paused or resumed meanwhile. librdkafka
+  numbers every command to a partition and drops one that arrives after a newer
+  number. It numbered a command and queued it in two steps, so a
+  `Consumer::pause` or `Consumer::resume` that ran while librdkafka started an
+  assigned partition could get that start dropped, and nothing reported it: the
+  partition stayed assigned and delivered no message until it was assigned anew.
+  The pause itself could be dropped as well, although `pause` had returned `Ok`.
+  librdkafka now numbers and queues a command in one step.
 
 ## 0.39.0 (2026-01-25)
 
